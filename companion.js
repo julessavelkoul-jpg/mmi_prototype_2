@@ -18,6 +18,12 @@
     // Change it via setPetEmotion(), e.g. from game.js.
     let currentEmotion = 'Content';
 
+    // State: while true the pet looks straight out at the user, shows the Sad overlay
+    // and waits for a double click. See requestPetAttention().
+    let seekingAttention = false;
+    let emotionBeforeAttention = null;
+    let onPetted = null;
+
     // Central pupil positions in the pet image's own pixel space
     // (2360 x 1640). They mark the centres of the body's blank white eyes.
     const PUPILS = [
@@ -131,7 +137,7 @@
         // than PUPIL_MAX_OFFSET (given in image pixels, so it scales together
         // with the pet) away from the eyes' central position.
         function drawPupils(drawX, drawY, scale) {
-            if (smoothed_gaze_x === null || smoothed_gaze_y === null) {
+            if (!seekingAttention && (smoothed_gaze_x === null || smoothed_gaze_y === null)) {
                 return;
             }
 
@@ -155,7 +161,7 @@
             const dx = lookat_x - midX;
             const dy = lookat_y - midY;
             const distance = Math.sqrt(dx * dx + dy * dy);
-            if (distance > 0) {
+            if (!seekingAttention && distance > 0) {
                 const applied = Math.min(distance, PUPIL_MAX_OFFSET * scale) / distance;
                 offsetX = dx * applied;
                 offsetY = dy * applied;
@@ -182,6 +188,33 @@
             console.warn(`Unknown pet emotion: ${emotion}. Expected one of: ${PET_EMOTIONS.join(', ')}, or null.`);
         }
     };
+
+    // Make the pet ask for attention
+    window.requestPetAttention = function (callback) {
+        seekingAttention = true;
+        emotionBeforeAttention = currentEmotion;
+        currentEmotion = 'Sad';
+        onPetted = callback;
+    };
+
+    // The canvas sits behind the page (z-index -10) and never receives mouse
+    // events itself, so listen on the document and check whether the double
+    // click landed on the canvas.
+    document.addEventListener('dblclick', (event) => {
+        if (!seekingAttention) {
+            return;
+        }
+        const rect = document.getElementById('companionCanvas').getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) {
+            return;
+        }
+        seekingAttention = false;
+        currentEmotion = emotionBeforeAttention;
+        if (onPetted) {
+            onPetted();
+        }
+    });
 
     // Also expose the valid emotion names for callers.
     window.PET_EMOTIONS = PET_EMOTIONS;

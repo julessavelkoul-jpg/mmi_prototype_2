@@ -25,6 +25,13 @@ const GAZE_SMOOTHING_WINDOW_MS = 1000;
 const GAZE_CIRCLE_DIAMETER_PX = 10;
 const gaze_buffer = [];
 
+// Play time after which the pet asks for attention (set to 5 * 60 * 1000 for 5 minutes).
+const ATTENTION_INTERVAL_MS = 60 * 1000;
+
+// Count-up timer: ms spent on the grid screen since the pet was last petted.
+let playTimeMs = 0;
+let petWaitingForAttention = false;
+
 var smoothed_gaze_x;
 var smoothed_gaze_y;
 let gazeOverlay;
@@ -40,6 +47,22 @@ document.addEventListener('DOMContentLoaded', () => {
     startButton = document.getElementById('startButton');
     pointsContainer = document.getElementById('pointsContainer');
     gridContainer = document.getElementById('gridContainer');
+
+    // Count up while the grid screen is shown. Once the interval is reached the
+    // companion asks for attention, and the timer pauses until it has been petted.
+    setInterval(() => {
+        if (!gridScreen.classList.contains('active') || petWaitingForAttention) {
+            return;
+        }
+        playTimeMs += 1000;
+        if (playTimeMs >= ATTENTION_INTERVAL_MS) {
+            petWaitingForAttention = true;
+            requestPetAttention(() => {
+                petWaitingForAttention = false;
+                playTimeMs = 0;
+            });
+        }
+    }, 1000); // Adjust the interval to control how often the timer updates (1000ms = 1 second)
 
     // Restore previously saved experiment setup from localStorage
     loadSetup();
