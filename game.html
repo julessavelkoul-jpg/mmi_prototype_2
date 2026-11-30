@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Click Game</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: #f0f0f0;
+        }
+        .screen {
+            display: none;
+            width: 100%;
+            height: 100%;
+        }
+
+        .screen.active {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .point {
+            width: 20px;
+            height: 20px;
+            background-color: red;
+            border-radius: 50%;
+            position: absolute;
+            cursor: pointer;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(10, 1fr);
+            gap: 1px;
+            background-color: #333;
+            border: 5px solid #000;
+        }
+        .cell {
+            width: 40px;
+            height: 40px;
+            background-color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .cell.highlighted {
+            background-color: green;
+        }
+        #gridScreen {
+            position: relative;
+        }
+        #companionCanvas {
+            position: absolute;
+            z-index: -10;
+            right: 0;
+            bottom: 0;
+        }
+        .formRow {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 8px 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="setupScreen" class="screen active">
+        <h1>Experiment setup</h1>
+        <div class="formRow">
+            <label for="participantName">Participant name:</label>
+            <input type="text" id="participantName">
+        </div>
+        <div class="formRow">
+            <input type="checkbox" id="gazeResponsive">
+            <label for="gazeResponsive">Gaze responsive</label>
+        </div>
+        <button id="setupButton">Continue</button>
+    </div>
+    <div id="startScreen" class="screen">
+        <h1>Click Game</h1>
+        <button id="startButton">Start Game</button>
+    </div>
+    <div id="pointsScreen" class="screen">
+        <h1>Click the Points</h1>
+        <p>Click 5 times on any of the 9 points</p>
+        <button id="skipButton">Skip</button>
+        <div id="pointsContainer" style="position: relative; width: 100%; height: 100%;"></div>
+    </div>
+    <div id="gridScreen" class="screen">
+        <h1>Click All 1s</h1>
+        <p>Click all the cells with 1s</p>
+        <div id="gridContainer" class="grid"></div>
+        <div id="inputContainer">
+            <label for="totalOnes">Enter the total amount of 1s:</label>
+            <input type="number" id="totalOnes" min="0">
+            <button id="submitTotal">Submit</button>
+        </div>
+        <button id="finishButton">Finish</button>
+        <canvas id="companionCanvas" width="600" height="416"></canvas>
+    </div>
+    <div id="downloadScreen" class="screen">
+        <h1>Download Data</h1>
+        <p id="entryCount"></p>
+        <button id="downloadCsvButton">Download CSV</button>
+        <button id="backToGridButton">Back</button>
+    </div>
+    <script src="p5.js"></script>
+    <script src="companion.js"></script>
+    <script src="game.js"></script>
+    <script src="WebGazer.js"></script>
+</body>
+</html>
