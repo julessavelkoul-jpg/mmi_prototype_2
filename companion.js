@@ -4,6 +4,10 @@
     'use strict';
 
     const PET_IMAGE_PATH = 'assets/PetBody.png';
+    const PET_CLOSED_EYES_IMAGE_PATH = 'assets/PetClosedEyes.png';
+    const BLINK_DURATION = 200; // ms
+    const BLINK_MIN_INTERVAL = 2000; // ms
+    const BLINK_MAX_INTERVAL = 5000; // ms
 
     // The emotions the pet can express. Each value matches the file name of
     // its overlay image: assets/Pet<Emotion>.png.
@@ -39,6 +43,9 @@
         // Emotion overlay images, keyed by emotion name (loaded in setup).
         const emotionImages = {};
 
+        let closedEyesImage = null;
+        let nextBlinkAt = p.random(BLINK_MIN_INTERVAL, BLINK_MAX_INTERVAL);
+
         // The existing #companionCanvas element the sketch draws on. Looked
         // up once here because both setup and the per-frame gaze tracking
         // below need it (this script is loaded after the canvas element in
@@ -54,6 +61,8 @@
             // p5 2.x: loadImage returns a Promise, so await it in setup.
             // The draw loop only starts once setup has finished.
             petImage = await p.loadImage(PET_IMAGE_PATH);
+            // Load the closed eyes image for blinking
+            closedEyesImage = await p.loadImage(PET_CLOSED_EYES_IMAGE_PATH);
 
             // Load every emotion overlay; they share the body's dimensions,
             // so each can be drawn on top of it with the same transform.
@@ -87,7 +96,17 @@
             // the emotion overlay so an expression's own eye lines sit on
             // top of them.
             //updateGazePosition();
-            drawPupils(drawX, drawY, scale);
+            
+            // Blink at random intervals: hide the pupils and show the closed eyes.
+            const now = p.millis();
+            if (now >= nextBlinkAt + BLINK_DURATION) {
+                nextBlinkAt = now + p.random(BLINK_MIN_INTERVAL, BLINK_MAX_INTERVAL);
+            }
+            const blinking = now >= nextBlinkAt;
+
+            if (!blinking) {
+                drawPupils(drawX, drawY, scale);
+            }
 
             // Draw the currently selected emotion overlay on top of the body.
             // The overlays are transparent and share the body's dimensions, so
@@ -95,6 +114,11 @@
             const emotionImage = currentEmotion ? emotionImages[currentEmotion] : null;
             if (emotionImage) {
                 p.image(emotionImage, drawX, drawY, drawWidth, drawHeight);
+            }
+
+            // Drawn last so the closed eyes cover the emotion's open eye lines.
+            if (blinking) {
+                p.image(closedEyesImage, drawX, drawY, drawWidth, drawHeight);
             }
         };
 
