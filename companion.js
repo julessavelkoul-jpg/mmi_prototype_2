@@ -64,7 +64,17 @@
 
     // True while the smoothed gaze point lies within the bounding box around
     // the drawn pet image. Updated every frame in draw() by checkGazeOverPet().
+    // Every change is logged as a gameLog_ entry via logLookChange()
+    // (defined in game.js): type 'lookAt' when the gaze arrives on the pet,
+    // type 'lookAway' when it leaves again.
     let petLookedAt = false;
+
+    // True while the smoothed gaze point lies within the grid container's
+    // bounding box. Updated every frame in draw() by checkGazeOverGrid().
+    // Every change is logged as a gameLog_ entry via logLookChange()
+    // (defined in game.js): type 'lookAt' when the gaze arrives on the grid,
+    // type 'lookAway' when it leaves again.
+    let gridLookedAt = false;
 
     // Central pupil positions in the pet image's own pixel space
     // (2360 x 1640). They mark the centres of the body's blank white eyes.
@@ -95,19 +105,26 @@
     // Default duration of a glance started with glanceAt().
     const GLANCE_DEFAULT_DURATION = 3000; // ms
 
-    // Random glancing: every 5 to 20 seconds the pet glances at a
+    // Random glancing: every 2 to 6 seconds the pet glances at a
     // completely random point on the screen for a random 1 to 5 seconds.
     // The interval is counted from the end of one glance to the start of
-    // the next.
+    // the next, so the glances interrupt the grid-following often.
     const RANDOM_GLANCE_MIN_DURATION = 1000; // ms
     const RANDOM_GLANCE_MAX_DURATION = 5000; // ms
-    const RANDOM_GLANCE_MIN_INTERVAL = 5000; // ms
-    const RANDOM_GLANCE_MAX_INTERVAL = 20000; // ms
+    const RANDOM_GLANCE_MIN_INTERVAL = 2000; // ms
+    const RANDOM_GLANCE_MAX_INTERVAL = 6000; // ms
 
     // How far (in canvas pixels) the bounding box used for the "is the user
     // looking at the pet" check extends beyond the drawn pet image on every
     // side. Set to 0 to require the gaze to be exactly on the drawn image.
     const PET_LOOK_BOX_PADDING = 50;
+
+    // How far (in page pixels) the bounding box used for the "is the user
+    // looking at the grid" check extends beyond the grid container on every
+    // side, mirroring PET_LOOK_BOX_PADDING so gaze that lands just outside
+    // the grid still counts. Set to 0 to require the gaze to be exactly on
+    // the grid.
+    const GRID_LOOK_BOX_PADDING = 50;
 
     // Smoothed gaze position relative to the canvas, or null before
     // webgazer has produced its first smoothed sample.
@@ -124,7 +141,7 @@
         let nextBlinkAt = p.random(BLINK_MIN_INTERVAL, BLINK_MAX_INTERVAL);
 
         // p.millis() time at which the next random glance starts; the first
-        // one happens 5 to 20 seconds after the sketch starts. See
+        // one happens 2 to 6 seconds after the sketch starts. See
         // updateRandomGlance().
         let nextRandomGlanceAt = p.random(RANDOM_GLANCE_MIN_INTERVAL, RANDOM_GLANCE_MAX_INTERVAL);
 
@@ -184,6 +201,10 @@
             // Check whether the smoothed gaze is within the bounding box
             // around the drawn image and update petLookedAt accordingly.
             checkGazeOverPet(drawX, drawY, drawWidth, drawHeight);
+
+            // Check whether the smoothed gaze is within the grid container
+            // and update gridLookedAt accordingly.
+            checkGazeOverGrid();
 
             // Start a random glance when one is due (see
             // updateRandomGlance()).
@@ -245,12 +266,14 @@
 
             const rect = canvasElement.getBoundingClientRect();
 
-            // Pick the current look target: an active glance wins, then the
-            // cursor while it is within the grid. In the gaze-responsive
-            // condition (window.gaze_responsive) the participant's gaze on
-            // the pet (petLookedAt) stops cursor-following, so the pupils
-            // return to the centre. Without a target the offsets below stay
-            // 0 and the pupils stay centred in the eyes.
+            // Pick the current look target, in priority order: an active
+            // glance (random or manual) always wins, interrupting the
+            // cursor-following on the grid; then the cursor while it is
+            // within the grid. In the gaze-responsive condition
+            // (window.gaze_responsive) the participant's gaze on the pet
+            // (petLookedAt) stops cursor-following, so the pupils return to
+            // the centre. Without a target the offsets below stay 0 and the
+            // pupils stay centred in the eyes.
             let lookat_x = null;
             let lookat_y = null;
             if (glancing) {
@@ -311,28 +334,73 @@
         // and to false otherwise. The gaze arrives in page coordinates (like
         // in drawPupils), so it is first translated into canvas space with the
         // canvas' bounding rect, then compared against the drawn image's rect
-        // extended by PET_LOOK_BOX_PADDING on every side.
+        // extended by PET_LOOK_BOX_PADDING on every side. Every change of
+        // petLookedAt is logged as a gameLog_ entry (target 'pet', type
+        // 'lookAt' or 'lookAway') via logLookChange() from game.js.
         function checkGazeOverPet(drawX, drawY, drawWidth, drawHeight) {
+            const previous = petLookedAt;
+
             if (smoothed_gaze_x == null || smoothed_gaze_y == null) {
                 petLookedAt = false;
-                return;
+            } else {
+                const rect = canvasElement.getBoundingClientRect();
+                const gazeX = smoothed_gaze_x - rect.left;
+                const gazeY = smoothed_gaze_y - rect.top;
+
+                petLookedAt = gazeX >= drawX - PET_LOOK_BOX_PADDING &&
+                    gazeX <= drawX + drawWidth + PET_LOOK_BOX_PADDING &&
+                    gazeY >= drawY - PET_LOOK_BOX_PADDING &&
+                    gazeY <= drawY + drawHeight + PET_LOOK_BOX_PADDING;
             }
 
-            const rect = canvasElement.getBoundingClientRect();
-            const gazeX = smoothed_gaze_x - rect.left;
-            const gazeY = smoothed_gaze_y - rect.top;
+            // Log every change of petLookedAt to the same gameLog_ stream the
+            // clicks and submissions are written to (see logLookChange in
+            // game.js). The guard keeps the sketch working when game.js is
+            // not loaded (it loads after this script).
+            if (petLookedAt !== previous &&
+                    typeof window.logLookChange === 'function') {
+                window.logLookChange(petLookedAt, 'pet');
+            }
+        }
 
-            petLookedAt = gazeX >= drawX - PET_LOOK_BOX_PADDING &&
-                gazeX <= drawX + drawWidth + PET_LOOK_BOX_PADDING &&
-                gazeY >= drawY - PET_LOOK_BOX_PADDING &&
-                gazeY <= drawY + drawHeight + PET_LOOK_BOX_PADDING;
+        // Check whether the smoothed gaze point lies within the grid
+        // container's bounding box and set gridLookedAt to true when it does
+        // and to false otherwise. The gaze arrives in page coordinates, so it
+        // is compared against the container's bounding rect extended by
+        // GRID_LOOK_BOX_PADDING on every side (like the pet's look box).
+        // While the grid screen is hidden the container has no area, so the
+        // check fails and gridLookedAt stays false.
+        function checkGazeOverGrid() {
+            const previous = gridLookedAt;
+
+            if (smoothed_gaze_x == null || smoothed_gaze_y == null) {
+                gridLookedAt = false;
+            } else {
+                const rect = gridContainer.getBoundingClientRect();
+                gridLookedAt = rect.width > 0 && rect.height > 0 &&
+                    smoothed_gaze_x >= rect.left - GRID_LOOK_BOX_PADDING &&
+                    smoothed_gaze_x <= rect.right + GRID_LOOK_BOX_PADDING &&
+                    smoothed_gaze_y >= rect.top - GRID_LOOK_BOX_PADDING &&
+                    smoothed_gaze_y <= rect.bottom + GRID_LOOK_BOX_PADDING;
+            }
+
+            // Log every change of gridLookedAt to the same gameLog_ stream
+            // the clicks and submissions are written to (see logLookChange in
+            // game.js). The guard keeps the sketch working when game.js is
+            // not loaded (it loads after this script).
+            if (gridLookedAt !== previous &&
+                    typeof window.logLookChange === 'function') {
+                window.logLookChange(gridLookedAt, 'grid');
+            }
         }
 
         // Start a random glance when its scheduled time has arrived: the
         // pupils then look at a completely random point on the screen for a
-        // random 1 to 5 seconds, and the next glance is scheduled 5 to 20
-        // seconds after this one ends. No glance is started while the pet
-        // is seeking attention (its straight-ahead stare should not be
+        // random 1 to 5 seconds, and the next glance is scheduled 2 to 6
+        // seconds after this one ends. While a glance runs it overrides the
+        // pupils' other look targets, including following the cursor on the
+        // grid (see drawPupils). No glance is started while the pet is
+        // seeking attention (its straight-ahead stare should not be
         // interrupted) or while another glance is still running; in both
         // cases the next attempt is simply rescheduled.
         function updateRandomGlance() {
@@ -348,7 +416,7 @@
                 const targetY = p.random(0, window.innerHeight);
                 window.glanceAt(targetX, targetY, duration);
 
-                // The next glance starts 5 to 20 seconds after this one ends.
+                // The next glance starts 2 to 6 seconds after this one ends.
                 nextRandomGlanceAt = now + duration +
                     p.random(RANDOM_GLANCE_MIN_INTERVAL, RANDOM_GLANCE_MAX_INTERVAL);
             } else {
@@ -380,7 +448,7 @@
     };
 
     // Make the pet's pupils glance at a point on the screen for a few
-    // seconds, then return to the middle of the eyes. x and y are page
+    // seconds, then return to their default behaviour. x and y are page
     // coordinates (the same space as the smoothed gaze, e.g.
     // event.clientX / event.clientY), duration is in milliseconds and
     // defaults to GLANCE_DEFAULT_DURATION. E.g. from game.js:

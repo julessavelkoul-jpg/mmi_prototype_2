@@ -470,6 +470,66 @@ function handleSubmitButton()
         createGrid();
 }
 
+// How long (in ms) the gaze must stay on or off a tracked target before the
+// change is written to the game log. A change that is reverted within this
+// window (gaze noise near a target's boundary) produces no entries.
+const LOOK_DEBOUNCE_MS = 1000;
+
+// Pending (debounced) look changes per tracked target ('pet' / 'grid'). Each
+// holds the change, the gameLog_ timestamp of the moment it happened and its
+// confirmation timer; an opposite change within LOOK_DEBOUNCE_MS replaces it
+// and neither of the pair is written.
+const pendingLookChanges = {};
+
+// Log a change of what the participant is looking at. companion.js calls this
+// whenever the gaze starts or stops being on one of the tracked targets
+// ('pet' or 'grid'), so the event is stored in the same gameLog_ stream as
+// the clicks and submissions above: the gaze arriving on the target is logged
+// as type 'lookAt', it leaving the target again as type 'lookAway'. Changes
+// are debounced: an entry is only written once the gaze has stayed on or off
+// the target for LOOK_DEBOUNCE_MS, timestamped with the moment the change
+// happened, so gaze noise near a target's boundary produces no entries.
+// Only logged while the grid screen is active: before the first grid exists
+// startTime is still undefined (the timestamp would be NaN), and after
+// "End trial" the session is over.
+window.logLookChange = function (lookedAt, target) {
+    if (target !== 'pet' && target !== 'grid') {
+        console.warn(`logLookChange: unknown target ${target}. Expected 'pet' or 'grid'.`);
+        return;
+    }
+
+    if (!gridScreen || !gridScreen.classList.contains('active')) {
+        return;
+    }
+
+    // An opposite change within LOOK_DEBOUNCE_MS replaces the pending one
+    // (clearing its timer), so the flicker is never written.
+    if (pendingLookChanges[target]) {
+        clearTimeout(pendingLookChanges[target].timer);
+    }
+
+    const pending = {
+        lookedAt: lookedAt,
+        target: target,
+        t: calculateTimeStamp(),
+    };
+    pending.timer = setTimeout(() => {
+        // A newer change would have replaced (and cancelled) this timer.
+        if (pendingLookChanges[target] !== pending) {
+            return;
+        }
+        delete pendingLookChanges[target];
+
+        const logEntry = {
+            type: pending.lookedAt ? 'lookAt' : 'lookAway',
+            target: pending.target,
+        };
+
+        localStorage.setItem('gameLog_' + pending.t, JSON.stringify(logEntry));
+    }, LOOK_DEBOUNCE_MS);
+    pendingLookChanges[target] = pending;
+};
+
 // --- Finish screen: export logged data as CSV ---
 
 let finishButton;
@@ -533,13 +593,14 @@ function entriesToCsv(entries) {
     participant_name = localStorage.getItem('participant_name');
     gaze_responsive = localStorage.getItem('gaze_responsive');
 
-    const header = 'timestamp,participant_name,gaze_responsive,since_last_click,type,cell_value,userOnes,totalOnes';
+    const header = 'timestamp,participant_name,gaze_responsive,since_last_click,type,target,cell_value,userOnes,totalOnes';
     const rows = entries.map(entry => [
         entry.key.split('_')[1],
         participant_name,
         gaze_responsive,
-        entry.sinceLastClick,
+        entry.sinceLastClick ?? '',
         entry.type,
+        entry.target ?? '',
         entry.cellValue ?? '',
         entry.userOnes ?? '',
         entry.totalOnes ?? ''
