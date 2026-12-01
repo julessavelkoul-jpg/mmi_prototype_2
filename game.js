@@ -225,6 +225,15 @@ function createPoints() {
 
 
 let totalOnes;
+let previous_timeStamp = 0;
+
+
+function calculateTimeStamp(){
+    // Pure on purpose: it must not touch previous_timeStamp. That variable
+    // tracks the previous click's timestamp so the next click can log its
+    // sinceLastClick gap; overwriting it here first would make every gap 0.
+    return Math.floor((Date.now() - startTime));
+}
 
 // Create grid for the grid screen
 function createGrid() {
@@ -233,6 +242,10 @@ function createGrid() {
     startTime = Date.now();
 
     totalOnes = 0;
+
+    // Restart the click-gap baseline so the first click on this grid
+    // measures its sinceLastClick from the grid's creation time.
+    previous_timeStamp = 0;
 
     // Initialize grid with random 1s and 0s
     for (let i = 0; i < gridSize; i++) {
@@ -255,25 +268,38 @@ function createGrid() {
             cellElement.className = `cell ${cell === 1 ? 'one' : ''}`;
             cellElement.textContent = cell;
             cellElement.addEventListener('click', () => {
+                const t = calculateTimeStamp();
+                // Time since the previous click (or since the grid was
+                // created for the first click). This must be computed before
+                // the current click's timestamp becomes the new baseline.
+                const sinceLastClick = t - previous_timeStamp;
+                previous_timeStamp = t;
                 if (cell === 1) {
-                    onesClicked++;
+                    if (cellElement.classList.contains('highlighted'))
+                    {
+                        onesClicked--;
+                    }
+                    else
+                    {
+                        onesClicked++;
+                    }
                     cellElement.classList.toggle('highlighted');
                     // Log click on 1
                     const logEntry = {
                         type: 'click',
-                        cellValue: 1,
-                        timestamp: Math.floor((Date.now() - startTime) / 1000)
+                        sinceLastClick: sinceLastClick,
+                        cellValue: cell,
                     };
-                    localStorage.setItem('gameLog_' + Math.floor((Date.now() - startTime)), JSON.stringify(logEntry));
+                    localStorage.setItem('gameLog_' + t, JSON.stringify(logEntry));
                 } else if (cell === 0) {
                     cellElement.classList.toggle('highlighted');
                     // Log click on 0
                     const logEntry = {
                         type: 'click',
-                        cellValue: 0,
-                        timestamp: Math.floor((Date.now() - startTime) / 1000)
+                        sinceLastClick: sinceLastClick,
+                        cellValue: cell,
                     };
-                    localStorage.setItem('gameLog_' + Math.floor((Date.now() - startTime)), JSON.stringify(logEntry));
+                    localStorage.setItem('gameLog_' + t, JSON.stringify(logEntry));
                 }
             });
             gridContainer.appendChild(cellElement);
@@ -288,17 +314,21 @@ function createGrid() {
 function handleSubmitButton()
 {
         const userInput = parseInt(document.getElementById('totalOnes').value);
-        const isCorrect = userInput === totalOnes;
         // Log submitted count
+
+        const t = calculateTimeStamp();
+
         const logEntry = {
+            sinceLastClick: t - previous_timeStamp,
             type: 'submit',
-            userInput: userInput,
+            userOnes: userInput,
             totalOnes: totalOnes,
-            isCorrect: isCorrect,
-            timestamp: Math.floor((Date.now() - startTime))
         };
-        localStorage.setItem('gameLog_' + Math.floor((Date.now() - startTime)), JSON.stringify(logEntry));
-        
+
+        previous_timeStamp = t;
+
+        localStorage.setItem('gameLog_' + t, JSON.stringify(logEntry));
+
         // Reset the totalOnes input
         document.getElementById('totalOnes').value = '';
         
@@ -367,15 +397,20 @@ function getLogEntries() {
 
 // Build a CSV string from the given log entries
 function entriesToCsv(entries) {
-    const header = 'id,type,cellValue,userInput,totalOnes,isCorrect,timestamp';
+    // Get settings from local storage
+    participant_name = localStorage.getItem('participant_name');
+    gaze_responsive = localStorage.getItem('gaze_responsive');
+
+    const header = 'timestamp,participant_name,gaze_responsive,since_last_click,type,cell_value,userOnes,totalOnes';
     const rows = entries.map(entry => [
         entry.key.split('_')[1],
+        participant_name,
+        gaze_responsive,
+        entry.sinceLastClick,
         entry.type,
         entry.cellValue ?? '',
-        entry.userInput ?? '',
-        entry.totalOnes ?? '',
-        entry.isCorrect ?? '',
-        entry.timestamp
+        entry.userOnes ?? '',
+        entry.totalOnes ?? ''
     ].join(','));
     return [header, ...rows].join('\n');
 }
