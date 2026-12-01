@@ -25,6 +25,13 @@ const GAZE_SMOOTHING_WINDOW_MS = 500;
 const GAZE_CIRCLE_DIAMETER_PX = 10;
 const gaze_buffer = [];
 
+// Play time after which the pet asks for attention (set to 5 * 60 * 1000 for 5 minutes).
+const ATTENTION_INTERVAL_MS = 60 * 1000;
+
+// Count-up timer: ms spent on the grid screen since the pet was last petted.
+let playTimeMs = 0;
+let petWaitingForAttention = false;
+
 var smoothed_gaze_x;
 var smoothed_gaze_y;
 let gazeOverlay;
@@ -40,6 +47,22 @@ document.addEventListener('DOMContentLoaded', () => {
     startButton = document.getElementById('startButton');
     pointsContainer = document.getElementById('pointsContainer');
     gridContainer = document.getElementById('gridContainer');
+
+    // Count up while the grid screen is shown. Once the interval is reached the
+    // companion asks for attention, and the timer pauses until it has been petted.
+    setInterval(() => {
+        if (!gridScreen.classList.contains('active') || petWaitingForAttention) {
+            return;
+        }
+        playTimeMs += 1000;
+        if (playTimeMs >= ATTENTION_INTERVAL_MS) {
+            petWaitingForAttention = true;
+            requestPetAttention(() => {
+                petWaitingForAttention = false;
+                playTimeMs = 0;
+            });
+        }
+    }, 1000); // Adjust the interval to control how often the timer updates (1000ms = 1 second)
 
     // Restore previously saved experiment setup from localStorage
     loadSetup();
@@ -324,6 +347,15 @@ function hideWebcamPreview() {
 
 
 let totalOnes;
+let previous_timeStamp = 0;
+
+
+function calculateTimeStamp(){
+    // Pure on purpose: it must not touch previous_timeStamp. That variable
+    // tracks the previous click's timestamp so the next click can log its
+    // sinceLastClick gap; overwriting it here first would make every gap 0.
+    return Math.floor((Date.now() - startTime));
+}
 
 // Use clicks on grid cells as extra calibration data (see createGrid).
 const TRAIN_ON_GRID_CLICKS = true;
@@ -335,6 +367,10 @@ function createGrid() {
     startTime = Date.now();
 
     totalOnes = 0;
+
+    // Restart the click-gap baseline so the first click on this grid
+    // measures its sinceLastClick from the grid's creation time.
+    previous_timeStamp = 0;
 
     // Initialize grid with random 1s and 0s
     for (let i = 0; i < gridSize; i++) {
@@ -364,25 +400,38 @@ function createGrid() {
                     trainGazeOverTime(rect.left + rect.width / 2, rect.top + rect.height / 2, 300);
                 }
 
+                const t = calculateTimeStamp();
+                // Time since the previous click (or since the grid was
+                // created for the first click). This must be computed before
+                // the current click's timestamp becomes the new baseline.
+                const sinceLastClick = t - previous_timeStamp;
+                previous_timeStamp = t;
                 if (cell === 1) {
-                    onesClicked++;
+                    if (cellElement.classList.contains('highlighted'))
+                    {
+                        onesClicked--;
+                    }
+                    else
+                    {
+                        onesClicked++;
+                    }
                     cellElement.classList.toggle('highlighted');
                     // Log click on 1
                     const logEntry = {
                         type: 'click',
-                        cellValue: 1,
-                        timestamp: Math.floor((Date.now() - startTime) / 1000)
+                        sinceLastClick: sinceLastClick,
+                        cellValue: cell,
                     };
-                    localStorage.setItem('gameLog_' + Math.floor((Date.now() - startTime)), JSON.stringify(logEntry));
+                    localStorage.setItem('gameLog_' + t, JSON.stringify(logEntry));
                 } else if (cell === 0) {
                     cellElement.classList.toggle('highlighted');
                     // Log click on 0
                     const logEntry = {
                         type: 'click',
-                        cellValue: 0,
-                        timestamp: Math.floor((Date.now() - startTime) / 1000)
+                        sinceLastClick: sinceLastClick,
+                        cellValue: cell,
                     };
-                    localStorage.setItem('gameLog_' + Math.floor((Date.now() - startTime)), JSON.stringify(logEntry));
+                    localStorage.setItem('gameLog_' + t, JSON.stringify(logEntry));
                 }
             });
             gridContainer.appendChild(cellElement);
@@ -397,17 +446,21 @@ function createGrid() {
 function handleSubmitButton()
 {
         const userInput = parseInt(document.getElementById('totalOnes').value);
-        const isCorrect = userInput === totalOnes;
         // Log submitted count
+
+        const t = calculateTimeStamp();
+
         const logEntry = {
+            sinceLastClick: t - previous_timeStamp,
             type: 'submit',
-            userInput: userInput,
+            userOnes: userInput,
             totalOnes: totalOnes,
-            isCorrect: isCorrect,
-            timestamp: Math.floor((Date.now() - startTime))
         };
-        localStorage.setItem('gameLog_' + Math.floor((Date.now() - startTime)), JSON.stringify(logEntry));
-        
+
+        previous_timeStamp = t;
+
+        localStorage.setItem('gameLog_' + t, JSON.stringify(logEntry));
+
         // Reset the totalOnes input
         document.getElementById('totalOnes').value = '';
         
@@ -476,15 +529,20 @@ function getLogEntries() {
 
 // Build a CSV string from the given log entries
 function entriesToCsv(entries) {
-    const header = 'id,type,cellValue,userInput,totalOnes,isCorrect,timestamp';
+    // Get settings from local storage
+    participant_name = localStorage.getItem('participant_name');
+    gaze_responsive = localStorage.getItem('gaze_responsive');
+
+    const header = 'timestamp,participant_name,gaze_responsive,since_last_click,type,cell_value,userOnes,totalOnes';
     const rows = entries.map(entry => [
         entry.key.split('_')[1],
+        participant_name,
+        gaze_responsive,
+        entry.sinceLastClick,
         entry.type,
         entry.cellValue ?? '',
-        entry.userInput ?? '',
-        entry.totalOnes ?? '',
-        entry.isCorrect ?? '',
-        entry.timestamp
+        entry.userOnes ?? '',
+        entry.totalOnes ?? ''
     ].join(','));
     return [header, ...rows].join('\n');
 }
@@ -494,8 +552,11 @@ function downloadCsv(entries) {
     const csv = entriesToCsv(entries);
     const blob = new Blob([csv], { type: 'text/csv' });
     const link = document.createElement('a');
+
+    participant_name = localStorage.getItem('participant_name');
+
     link.href = URL.createObjectURL(blob);
-    link.download = 'game_log.csv';
+    link.download = participant_name + '_' +  new Date().toISOString() + '_' + 'game_log.csv';
     link.click();
     URL.revokeObjectURL(link.href);
 }

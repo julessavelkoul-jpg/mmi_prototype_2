@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Click Game</title>
+    <title>CMI trial, group 2</title>
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -82,6 +82,20 @@
             gap: 8px;
             margin: 8px 0;
         }
+        button {
+            padding: 5px;
+            margin: 5px;
+        }
+        input {
+            padding: 5px;
+            margin: 5px;
+        }
+        /* Center video preview and move it to background */
+        #webgazerVideoContainer {
+           top: auto !important;
+           left: auto !important; 
+           z-index: -10;
+        }
     </style>
 </head>
 <body>
@@ -98,8 +112,8 @@
         <button id="setupButton">Continue</button>
     </div>
     <div id="startScreen" class="screen">
-        <h1>Click Game</h1>
-        <button id="startButton">Start Game</button>
+        <h1>CMI Trial: Group 2</h1>
+        <button id="startButton">Start trial</button>
     </div>
     <div id="pointsScreen" class="screen">
         <h1>Click the Points</h1>
@@ -109,22 +123,23 @@
         <div id="pointsContainer" style="position: relative; width: 100%; height: 100%;"></div>
     </div>
     <div id="gridScreen" class="screen">
-        <h1>Click All 1s</h1>
-        <p>Click all the cells with 1s</p>
+        <h1>Task</h1>
+        <p>Primary task: select all 1s in the grid while counting them. Enter the total amount of 1s in the text box below and click submit.</p>
+        <p>You are allowed to take breaks at any time. Feel free to interact with the fox.</p>
         <div id="gridContainer" class="grid"></div>
         <div id="inputContainer">
             <label for="totalOnes">Enter the total amount of 1s:</label>
             <input type="number" id="totalOnes" min="0">
             <button id="submitTotal">Submit</button>
         </div>
-        <button id="finishButton">Finish</button>
+        <button id="finishButton">End trial</button>
         <canvas id="companionCanvas" width="600" height="416"></canvas>
     </div>
     <div id="downloadScreen" class="screen">
-        <h1>Download Data</h1>
+        <h1>Export trial data</h1>
         <p id="entryCount"></p>
-        <button id="downloadCsvButton">Download CSV</button>
-        <button id="backToGridButton">Back</button>
+        <button id="downloadCsvButton">Export CSV</button>
+        <button id="backToGridButton">Back to trial</button>
     </div>
     <script src="p5.js"></script>
     <script src="companion.js"></script>
