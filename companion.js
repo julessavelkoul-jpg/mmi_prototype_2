@@ -24,6 +24,10 @@
     let emotionBeforeAttention = null;
     let onPetted = null;
 
+    // True while the smoothed gaze point lies within the bounding box around
+    // the drawn pet image. Updated every frame in draw() by checkGazeOverPet().
+    let petLookedAt = false;
+
     // Central pupil positions in the pet image's own pixel space
     // (2360 x 1640). They mark the centres of the body's blank white eyes.
     const PUPILS = [
@@ -37,6 +41,11 @@
     // How far (in image pixels) a pupil may wander from its central
     // position while following the smoothed gaze position.
     const PUPIL_MAX_OFFSET = 40;
+
+    // How far (in canvas pixels) the bounding box used for the "is the user
+    // looking at the pet" check extends beyond the drawn pet image on every
+    // side. Set to 0 to require the gaze to be exactly on the drawn image.
+    const PET_LOOK_BOX_PADDING = 50;
 
     // Smoothed gaze position relative to the canvas, or null before
     // webgazer has produced its first smoothed sample.
@@ -94,6 +103,10 @@
             const drawHeight = petImage.height * scale;
             const drawX = (p.width - drawWidth) / 2;
             const drawY = p.height - drawHeight;
+
+            // Check whether the smoothed gaze is within the bounding box
+            // around the drawn image and update petLookedAt accordingly.
+            checkGazeOverPet(drawX, drawY, drawWidth, drawHeight);
 
             p.image(petImage, drawX, drawY, drawWidth, drawHeight);
 
@@ -176,6 +189,30 @@
                 p.circle(centerX + offsetX, centerY + offsetY, PUPIL_RADIUS * 2 * scale);
             }
         }
+
+        // Check whether the smoothed gaze point lies within the bounding box
+        // around the drawn pet image and set petLookedAt to true when it does
+        // and to false otherwise. The gaze arrives in page coordinates (like
+        // in drawPupils), so it is first translated into canvas space with the
+        // canvas' bounding rect, then compared against the drawn image's rect
+        // extended by PET_LOOK_BOX_PADDING on every side.
+        function checkGazeOverPet(drawX, drawY, drawWidth, drawHeight) {
+            if (smoothed_gaze_x === null || smoothed_gaze_y === null) {
+                petLookedAt = false;
+                return;
+            }
+
+            const rect = canvasElement.getBoundingClientRect();
+            const gazeX = smoothed_gaze_x - rect.left;
+            const gazeY = smoothed_gaze_y - rect.top;
+
+            petLookedAt = gazeX >= drawX - PET_LOOK_BOX_PADDING &&
+                gazeX <= drawX + drawWidth + PET_LOOK_BOX_PADDING &&
+                gazeY >= drawY - PET_LOOK_BOX_PADDING &&
+                gazeY <= drawY + drawHeight + PET_LOOK_BOX_PADDING;
+        }
+
+
     });
 
     // Change the emotion shown on top of the pet body. Accepts one of the
