@@ -24,6 +24,44 @@
     let emotionBeforeAttention = null;
     let onPetted = null;
 
+    // Active glance target in page coordinates, or null when the pupils are
+    // not glancing. Set by glanceAt() and by the random glancing in
+    // updateRandomGlance(); while it is active the pupils look at this
+    // point instead of following the cursor.
+    let glanceTarget = null;
+
+    // performance.now() timestamp at which the active glance ends. Uses
+    // performance.now() rather than p.millis() because glanceAt() is defined
+    // outside the sketch closure, where p is not in scope.
+    let glanceUntil = 0;
+
+    // Current cursor position in page coordinates, or null before the
+    // first mousemove. The pupils follow the cursor while it is within the
+    // grid container.
+    let cursorX = null;
+    let cursorY = null;
+    document.addEventListener('mousemove', (event) => {
+        cursorX = event.clientX;
+        cursorY = event.clientY;
+    });
+
+    // The grid container the pupils follow the cursor within.
+    const gridContainer = document.getElementById('gridContainer');
+
+    // True when the cursor's last known position lies within the grid
+    // container's bounding box. While the grid screen is hidden its
+    // container has no area, so the rect check fails and the pupils stay
+    // centred.
+    function isCursorInGrid() {
+        if (cursorX === null || cursorY === null) {
+            return false;
+        }
+        const rect = gridContainer.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 &&
+            cursorX >= rect.left && cursorX <= rect.right &&
+            cursorY >= rect.top && cursorY <= rect.bottom;
+    }
+
     // True while the smoothed gaze point lies within the bounding box around
     // the drawn pet image. Updated every frame in draw() by checkGazeOverPet().
     let petLookedAt = false;
@@ -39,8 +77,32 @@
     const PUPIL_RADIUS = 30;
 
     // How far (in image pixels) a pupil may wander from its central
-    // position while following the smoothed gaze position.
+    // position while following a look target (an active glance, or the
+    // cursor while it is within the grid).
     const PUPIL_MAX_OFFSET = 40;
+
+    // Half-life (in ms) of the exponential easing applied to the drawn
+    // pupil offset: after this much time the remaining distance to the
+    // offset the current look target implies has halved. Smaller values
+    // make glances snappier, larger ones smoother and slower.
+    const PUPIL_EASE_HALF_LIFE = 80; // ms
+
+    // Upper bound (in ms) for the time step used in the easing, so a long
+    // pause of the draw loop (e.g. the tab being suspended) cannot make
+    // the pupils jump.
+    const PUPIL_EASE_MAX_STEP = 100; // ms
+
+    // Default duration of a glance started with glanceAt().
+    const GLANCE_DEFAULT_DURATION = 3000; // ms
+
+    // Random glancing: every 5 to 20 seconds the pet glances at a
+    // completely random point on the screen for a random 1 to 5 seconds.
+    // The interval is counted from the end of one glance to the start of
+    // the next.
+    const RANDOM_GLANCE_MIN_DURATION = 1000; // ms
+    const RANDOM_GLANCE_MAX_DURATION = 5000; // ms
+    const RANDOM_GLANCE_MIN_INTERVAL = 5000; // ms
+    const RANDOM_GLANCE_MAX_INTERVAL = 20000; // ms
 
     // How far (in canvas pixels) the bounding box used for the "is the user
     // looking at the pet" check extends beyond the drawn pet image on every
@@ -60,6 +122,21 @@
 
         let closedEyesImage = null;
         let nextBlinkAt = p.random(BLINK_MIN_INTERVAL, BLINK_MAX_INTERVAL);
+
+        // p.millis() time at which the next random glance starts; the first
+        // one happens 5 to 20 seconds after the sketch starts. See
+        // updateRandomGlance().
+        let nextRandomGlanceAt = p.random(RANDOM_GLANCE_MIN_INTERVAL, RANDOM_GLANCE_MAX_INTERVAL);
+
+        // Pupil offset currently drawn, in canvas pixels, eased towards the
+        // offset the current look target implies (see drawPupils). Starts
+        // centred. Both pupils share it.
+        let pupilOffsetX = 0;
+        let pupilOffsetY = 0;
+
+        // performance.now() timestamp of the frame in which the pupil offset
+        // was last eased; used to make the easing frame-rate independent.
+        let lastPupilEaseAt = null;
 
         // The existing #companionCanvas element the sketch draws on. Looked
         // up once here because both setup and the per-frame gaze tracking
@@ -108,13 +185,15 @@
             // around the drawn image and update petLookedAt accordingly.
             checkGazeOverPet(drawX, drawY, drawWidth, drawHeight);
 
+            // Start a random glance when one is due (see
+            // updateRandomGlance()).
+            updateRandomGlance();
+
             p.image(petImage, drawX, drawY, drawWidth, drawHeight);
 
-            // Track the smoothed gaze position, then draw the pupils on the
-            // body's blank white eyes, following it. They are drawn before
-            // the emotion overlay so an expression's own eye lines sit on
-            // top of them.
-            //updateGazePosition();
+            // Draw the pupils on the body's blank white eyes. They are
+            // drawn before the emotion overlay so an expression's own eye
+            // lines sit on top of them.
             
             // Blink at random intervals: hide the pupils and show the closed eyes.
             const now = p.millis();
@@ -141,44 +220,81 @@
             }
         };
 
-        // Draw one black pupil per eye. Both pupils share a single gaze
-        // offset computed from the midpoint between the two eyes and applied
-        // identically to each of them, so they always stay at the same
-        // height (each eye following the smoothed gaze position on its own
-        // would give the two pupils different vertical offsets, e.g. when
-        // the gaze point is off to one side). The offset never moves further
-        // than PUPIL_MAX_OFFSET (given in image pixels, so it scales together
-        // with the pet) away from the eyes' central position.
+        // Draw one black pupil per eye. The pupils follow the cursor while
+        // it is within the grid container and stay centred otherwise; in
+        // the gaze-responsive condition (window.gaze_responsive) they
+        // return to the centre while the participant's gaze is on the pet.
+        // An active glance always wins. Any offset is computed from the
+        // midpoint between the two eyes and applied identically to each of
+        // them, so the pupils always stay at the same height (each eye
+        // following a look target on its own would give the two pupils
+        // different vertical offsets, e.g. when the target is off to one
+        // side). The offset never moves further than PUPIL_MAX_OFFSET
+        // (given in image pixels, so it scales together with the pet) away
+        // from the eyes' central position, and the drawn offset is eased
+        // towards its target with a fixed half-life (PUPIL_EASE_HALF_LIFE),
+        // so glance movements and the return to the centre are smooth
+        // instead of snapping.
         function drawPupils(drawX, drawY, scale) {
-            if (!seekingAttention && (smoothed_gaze_x === null || smoothed_gaze_y === null)) {
-                return;
-            }
+            // An active glance overrides everything else, including the
+            // attention-seeking stare.
+            const glancing = glanceTarget !== null && performance.now() < glanceUntil;
 
             p.noStroke();
             p.fill(0);
 
             const rect = canvasElement.getBoundingClientRect();
-            const lookat_x = smoothed_gaze_x - rect.left;
-            const lookat_y = smoothed_gaze_y - rect.top;
+
+            // Pick the current look target: an active glance wins, then the
+            // cursor while it is within the grid. In the gaze-responsive
+            // condition (window.gaze_responsive) the participant's gaze on
+            // the pet (petLookedAt) stops cursor-following, so the pupils
+            // return to the centre. Without a target the offsets below stay
+            // 0 and the pupils stay centred in the eyes.
+            let lookat_x = null;
+            let lookat_y = null;
+            if (glancing) {
+                lookat_x = glanceTarget.x - rect.left;
+                lookat_y = glanceTarget.y - rect.top;
+            } else if (isCursorInGrid() &&
+                    !(window.gaze_responsive === true && petLookedAt)) {
+                lookat_x = cursorX - rect.left;
+                lookat_y = cursorY - rect.top;
+            }
 
             // Midpoint between both eyes, converted from image space to
             // canvas space with the same transform as the pet image.
             const midX = drawX + ((PUPILS[0].x + PUPILS[1].x) / 2) * scale;
             const midY = drawY + ((PUPILS[0].y + PUPILS[1].y) / 2) * scale;
 
-            // Shift the pupils towards the smoothed gaze position, clamped
-            // to the maximum offset so they stay near the eyes' central
-            // position.
-            let offsetX = 0;
-            let offsetY = 0;
-            const dx = lookat_x - midX;
-            const dy = lookat_y - midY;
-            const distance = Math.sqrt(dx * dx + dy * dy);
-            if (!seekingAttention && distance > 0) {
-                const applied = Math.min(distance, PUPIL_MAX_OFFSET * scale) / distance;
-                offsetX = dx * applied;
-                offsetY = dy * applied;
+            // Offset the pupils towards the look target, clamped to the
+            // maximum offset so they stay near the eyes' central position.
+            let targetOffsetX = 0;
+            let targetOffsetY = 0;
+            if (lookat_x !== null) {
+                const dx = lookat_x - midX;
+                const dy = lookat_y - midY;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                if ((!seekingAttention || glancing) && distance > 0) {
+                    const applied = Math.min(distance, PUPIL_MAX_OFFSET * scale) / distance;
+                    targetOffsetX = dx * applied;
+                    targetOffsetY = dy * applied;
+                }
             }
+
+            // Ease the drawn offset towards the target offset so glance
+            // movements (and the return to centre afterwards) are smooth
+            // instead of snapping. Exponential smoothing with a fixed
+            // half-life, made frame-rate independent by using the real
+            // time between frames.
+            const now = performance.now();
+            const stepMs = lastPupilEaseAt === null
+                ? 0
+                : Math.min(now - lastPupilEaseAt, PUPIL_EASE_MAX_STEP);
+            lastPupilEaseAt = now;
+            const ease = stepMs > 0 ? 1 - Math.exp(-stepMs / PUPIL_EASE_HALF_LIFE) : 0;
+            pupilOffsetX += (targetOffsetX - pupilOffsetX) * ease;
+            pupilOffsetY += (targetOffsetY - pupilOffsetY) * ease;
 
             for (const pupil of PUPILS) {
                 // Central pupil position converted from image space to
@@ -186,7 +302,7 @@
                 const centerX = drawX + pupil.x * scale;
                 const centerY = drawY + pupil.y * scale;
 
-                p.circle(centerX + offsetX, centerY + offsetY, PUPIL_RADIUS * 2 * scale);
+                p.circle(centerX + pupilOffsetX, centerY + pupilOffsetY, PUPIL_RADIUS * 2 * scale);
             }
         }
 
@@ -197,7 +313,7 @@
         // canvas' bounding rect, then compared against the drawn image's rect
         // extended by PET_LOOK_BOX_PADDING on every side.
         function checkGazeOverPet(drawX, drawY, drawWidth, drawHeight) {
-            if (smoothed_gaze_x === null || smoothed_gaze_y === null) {
+            if (smoothed_gaze_x == null || smoothed_gaze_y == null) {
                 petLookedAt = false;
                 return;
             }
@@ -212,6 +328,35 @@
                 gazeY <= drawY + drawHeight + PET_LOOK_BOX_PADDING;
         }
 
+        // Start a random glance when its scheduled time has arrived: the
+        // pupils then look at a completely random point on the screen for a
+        // random 1 to 5 seconds, and the next glance is scheduled 5 to 20
+        // seconds after this one ends. No glance is started while the pet
+        // is seeking attention (its straight-ahead stare should not be
+        // interrupted) or while another glance is still running; in both
+        // cases the next attempt is simply rescheduled.
+        function updateRandomGlance() {
+            const now = p.millis();
+            if (now < nextRandomGlanceAt) {
+                return;
+            }
+
+            const glanceRunning = glanceTarget !== null && performance.now() < glanceUntil;
+            if (!seekingAttention && !glanceRunning) {
+                const duration = p.random(RANDOM_GLANCE_MIN_DURATION, RANDOM_GLANCE_MAX_DURATION);
+                const targetX = p.random(0, window.innerWidth);
+                const targetY = p.random(0, window.innerHeight);
+                window.glanceAt(targetX, targetY, duration);
+
+                // The next glance starts 5 to 20 seconds after this one ends.
+                nextRandomGlanceAt = now + duration +
+                    p.random(RANDOM_GLANCE_MIN_INTERVAL, RANDOM_GLANCE_MAX_INTERVAL);
+            } else {
+                // Try again after a full interval.
+                nextRandomGlanceAt = now +
+                    p.random(RANDOM_GLANCE_MIN_INTERVAL, RANDOM_GLANCE_MAX_INTERVAL);
+            }
+        }
 
     });
 
@@ -232,6 +377,36 @@
         emotionBeforeAttention = currentEmotion;
         currentEmotion = 'Sad';
         onPetted = callback;
+    };
+
+    // Make the pet's pupils glance at a point on the screen for a few
+    // seconds, then return to the middle of the eyes. x and y are page
+    // coordinates (the same space as the smoothed gaze, e.g.
+    // event.clientX / event.clientY), duration is in milliseconds and
+    // defaults to GLANCE_DEFAULT_DURATION. E.g. from game.js:
+    //   glanceAt(400, 300);        // glance there for the default duration
+    //   glanceAt(400, 300, 5000);  // glance there for 5 seconds
+    // While a glance is active it overrides the pupils' centred default,
+    // cursor following and the attention-seeking stare, and the pupils
+    // still stay clamped to PUPIL_MAX_OFFSET around the eyes' central
+    // position. A duration <= 0 cancels an active glance immediately.
+    window.glanceAt = function (x, y, duration = GLANCE_DEFAULT_DURATION) {
+        if (typeof x !== 'number' || !Number.isFinite(x) ||
+            typeof y !== 'number' || !Number.isFinite(y)) {
+            console.warn(`glanceAt: invalid coordinates (${x}, ${y}). Expected finite numbers.`);
+            return;
+        }
+        if (typeof duration !== 'number' || !Number.isFinite(duration)) {
+            console.warn(`glanceAt: invalid duration ${duration}. Expected a finite number of milliseconds.`);
+            return;
+        }
+        if (duration <= 0) {
+            glanceTarget = null;
+            glanceUntil = 0;
+            return;
+        }
+        glanceTarget = { x, y };
+        glanceUntil = performance.now() + duration;
     };
 
     // The canvas sits behind the page (z-index -10) and never receives mouse
