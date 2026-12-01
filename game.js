@@ -420,8 +420,11 @@ function downloadCsv(entries) {
     const csv = entriesToCsv(entries);
     const blob = new Blob([csv], { type: 'text/csv' });
     const link = document.createElement('a');
+
+    participant_name = localStorage.getItem('participant_name');
+
     link.href = URL.createObjectURL(blob);
-    link.download = 'game_log.csv';
+    link.download = participant_name + '_' +  new Date().toISOString() + '_' + 'game_log.csv';
     link.click();
     URL.revokeObjectURL(link.href);
 }
