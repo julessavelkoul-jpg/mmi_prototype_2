@@ -244,6 +244,13 @@ function drawGazeOverlay() {
     if (!gazeOverlay) {
         return;
     }
+
+    // Hide the dot during the clicking game (grid screen)
+    if (gridScreen.classList.contains('active')) {
+        gazeOverlay.style.display = 'none';
+        return;
+    }
+    
     gazeOverlay.style.display = 'block';
     gazeOverlay.style.left = smoothed_gaze_x + 'px';
     gazeOverlay.style.top = smoothed_gaze_y + 'px';
