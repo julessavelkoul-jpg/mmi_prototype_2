@@ -61,9 +61,20 @@
         }
         #companionCanvas {
             position: absolute;
-            z-index: -10;
             right: 0;
             bottom: 0;
+            /* The avatar is only decoration: let clicks pass through it to
+               the grid cells underneath. */
+            pointer-events: none;
+        }
+        /* Calibration dots must sit ON TOP of the webcam preview (which
+           WebGazer places in the top-left corner), otherwise the top-left
+           dot can't be clicked. */
+        .point {
+            z-index: 100000;
+        }
+        #webgazerVideoContainer {
+            pointer-events: none;
         }
         .formRow {
             display: flex;
@@ -105,9 +116,10 @@
         <button id="startButton">Start trial</button>
     </div>
     <div id="pointsScreen" class="screen">
-        <h1>Calibration screen</h1>
-        <p>Click at least 5 times on the red points before clicking continue to calibrate the eye-tracking. Try to keep your head within the square indicated in the webcam image and try to remain in approximately that position for the rest of the test for maximum accuracy.</p>
-        <button id="skipButton">Continue</button>
+        <h1>Click the Points</h1>
+        <p>Keep your face inside the green box. Look at each red dot and click it 5 times, while keeping your eyes on the dot.</p>
+        <p id="calibrationStatus">Waiting for the camera...</p>
+        <button id="skipButton">Skip</button>
         <div id="pointsContainer" style="position: relative; width: 100%; height: 100%;"></div>
     </div>
     <div id="gridScreen" class="screen">
