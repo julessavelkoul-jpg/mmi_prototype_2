@@ -20,8 +20,8 @@ var gaze_x;
 var gaze_y;
 
 // Smoothed gaze position: running average of the raw gaze samples over a
-// 1 second window, drawn on screen as an overlayed red circle.
-const GAZE_SMOOTHING_WINDOW_MS = 1000;
+// 0.5 second window, drawn on screen as an overlayed red circle.
+const GAZE_SMOOTHING_WINDOW_MS = 500;
 const GAZE_CIRCLE_DIAMETER_PX = 10;
 const gaze_buffer = [];
 
@@ -87,7 +87,13 @@ function loadSetup() {
 }
 
 
-function startWebGazer() {
+async function startWebGazer() {
+    // Don't load old calibration data from previous sessions (WebGazer keeps
+    // it in IndexedDB, which localStorage.clear() does NOT remove). Every
+    // participant must start with a fresh model.
+    webgazer.saveDataAcrossSessions(false);
+    webgazer.clearData();
+
     webgazer.setGazeListener(function(data, elapsedTime) {
 	if (data == null) {
 		return;
@@ -95,9 +101,73 @@ function startWebGazer() {
 	gaze_x = data.x; //these x coordinates are relative to the viewport
 	gaze_y = data.y; //these y coordinates are relative to the viewport
 	updateSmoothedGaze(gaze_x, gaze_y);
-    }).begin();
+    });
+
+    await webgazer.begin();
+
+    // By default WebGazer trains on EVERY mouse move and click: it assumes
+    // you always look at the cursor. That is why the prediction followed the
+    // cursor, and jumped back to one spot once the cursor stood still (the
+    // mouse-move data expires after 1 second). We switch that off and only
+    // train on the calibration clicks ourselves (see createPoints).
+    webgazer.removeMouseEventListeners();
+
     webgazer.showPredictionPoints(false);
     ensureGazeOverlay();
+    updateCalibrationStatus();
+}
+
+// Number of training samples the gaze model currently has. A sample is only
+// added when WebGazer sees your eyes at the moment of the click.
+function getTrainingSampleCount() {
+    if (typeof webgazer === 'undefined' || !webgazer.getRegression) {
+        return 0;
+    }
+    const regs = webgazer.getRegression();
+    if (!regs || regs.length === 0 || !regs[0].eyeFeaturesClicks) {
+        return 0;
+    }
+    return regs[0].eyeFeaturesClicks.length;
+}
+
+// Teach the model "the participant is looking at (x, y) right now".
+// Returns true if WebGazer actually stored the sample (i.e. a face was found).
+function trainGazeAt(x, y) {
+    const before = getTrainingSampleCount();
+    webgazer.recordScreenPosition(x, y, 'click');
+    return getTrainingSampleCount() > before;
+}
+
+// One click gives only one sample, which is far too little: the model uses
+// 120 eye-pixel features, and with fewer samples than features every
+// prediction drifts to the average of the calibration points (the centre of
+// the screen). So after each click we keep recording while the participant
+// is still looking at the target. Resolves with the number of samples added.
+const TRAIN_DURATION_MS = 600;
+const TRAIN_INTERVAL_MS = 50;
+
+function trainGazeOverTime(x, y, durationMs = TRAIN_DURATION_MS) {
+    return new Promise(resolve => {
+        const start = performance.now();
+        let added = 0;
+        const timer = setInterval(() => {
+            if (trainGazeAt(x, y)) {
+                added++;
+            }
+            if (performance.now() - start >= durationMs) {
+                clearInterval(timer);
+                resolve(added);
+            }
+        }, TRAIN_INTERVAL_MS);
+    });
+}
+
+function updateCalibrationStatus(message) {
+    const status = document.getElementById('calibrationStatus');
+    if (!status) {
+        return;
+    }
+    status.textContent = message || `Calibration samples recorded: ${getTrainingSampleCount()}`;
 }
 
 // Update the 1 second moving average of the raw gaze position and redraw
@@ -159,6 +229,8 @@ function drawGazeOverlay() {
 // --- Points screen: initial calibration for webgazer ---
 
 // Create points for the points screen
+const CLICKS_PER_POINT = 5;
+
 function createPoints() {
     const points = [
         { top: '10%', left: '10%' }, // Top-left corner
@@ -172,36 +244,89 @@ function createPoints() {
         { bottom: '10%', right: '10%' } // Bottom-right corner
     ];
 
+    let pointsDone = 0;
+
     points.forEach(point => {
         const pointElement = document.createElement('div');
         pointElement.className = 'point';
         Object.assign(pointElement.style, point);
-        const pointClicks = {};
+        let clicks = 0;
+        let recording = false;
 
-        pointElement.addEventListener('click', () => {
-            const pointId = Object.keys(point).find(key => point[key] === pointElement.style[key]);
-            pointClicks[pointId] = (pointClicks[pointId] || 0) + 1;
-            if (pointClicks[pointId] === 5) {
-                pointElement.style.backgroundColor = 'green';
+        pointElement.addEventListener('click', async (event) => {
+            if (clicks >= CLICKS_PER_POINT || recording) {
+                return; // already calibrated, or still recording the previous click
             }
+
+            // Train the model with the CENTRE of the dot: the participant
+            // keeps looking at the dot while it is yellow.
+            const rect = pointElement.getBoundingClientRect();
+            recording = true;
+            const previousColor = pointElement.style.backgroundColor;
+            pointElement.style.backgroundColor = 'gold';
+            const added = await trainGazeOverTime(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            pointElement.style.backgroundColor = previousColor;
+            recording = false;
+
+            if (added === 0) {
+                // Camera not ready yet or face not found: this click doesn't count
+                updateCalibrationStatus('No face detected - keep your face in the green box and click again.');
+                return;
+            }
+            updateCalibrationStatus();
+
+            clicks++;
             clickCount++;
+            // Fade from red to green so the participant sees progress
+            pointElement.style.opacity = 0.4 + 0.6 * (1 - clicks / CLICKS_PER_POINT);
+            if (clicks === CLICKS_PER_POINT) {
+                pointElement.style.backgroundColor = 'green';
+                pointElement.style.opacity = 1;
+                pointsDone++;
+                if (pointsDone === points.length) {
+                    finishCalibration();
+                }
+            }
         });
         pointsContainer.appendChild(pointElement);
     });
 
+    // The skip button stays available for testing, but skipping means the
+    // model has (almost) no calibration data and gaze will be poor.
     const skipButton = document.getElementById('skipButton');
-    skipButton.addEventListener('click', () => {
-        pointsScreen.classList.remove('active');
-        gridScreen.classList.add('active');
-        createGrid();
-        webgazer.showVideo(false);
-    });
+    skipButton.addEventListener('click', finishCalibration);
+}
+
+function finishCalibration() {
+    if (!pointsScreen.classList.contains('active')) {
+        return; // already finished
+    }
+    pointsScreen.classList.remove('active');
+    gridScreen.classList.add('active');
+    createGrid();
+    hideWebcamPreview();
+}
+
+// Hide the webcam preview WITHOUT webgazer.showVideo(false). showVideo(false)
+// sets the video to display:none, and browsers pause a hidden muted video to
+// save power. WebGazer then keeps analysing the same frozen frame, so the
+// gaze prediction stops reacting to your eyes. Making it invisible with
+// opacity keeps the video playing.
+function hideWebcamPreview() {
+    const container = document.getElementById('webgazerVideoContainer');
+    if (container) {
+        container.style.opacity = '0';
+        container.style.pointerEvents = 'none';
+    }
 }
 
 // --- Grid screen: the experiment ---
 
 
 let totalOnes;
+
+// Use clicks on grid cells as extra calibration data (see createGrid).
+const TRAIN_ON_GRID_CLICKS = true;
 
 // Create grid for the grid screen
 function createGrid() {
@@ -232,6 +357,13 @@ function createGrid() {
             cellElement.className = `cell ${cell === 1 ? 'one' : ''}`;
             cellElement.textContent = cell;
             cellElement.addEventListener('click', () => {
+                // Participants look at the cell they click, so every click
+                // keeps refining the gaze model during the task.
+                if (TRAIN_ON_GRID_CLICKS) {
+                    const rect = cellElement.getBoundingClientRect();
+                    trainGazeOverTime(rect.left + rect.width / 2, rect.top + rect.height / 2, 300);
+                }
+
                 if (cell === 1) {
                     onesClicked++;
                     cellElement.classList.toggle('highlighted');
