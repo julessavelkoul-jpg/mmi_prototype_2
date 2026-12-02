@@ -388,6 +388,7 @@ function hideWebcamPreview() {
 
 
 let totalOnes;
+let startTime = null;
 let previous_timeStamp = 0;
 
 
@@ -405,13 +406,14 @@ const TRAIN_ON_GRID_CLICKS = true;
 function createGrid() {
     const gridSize = 10;
     const grid = [];
-    startTime = Date.now();
 
+    if (startTime === null) startTime = Date.now();
+    
     totalOnes = 0;
 
     // Restart the click-gap baseline so the first click on this grid
     // measures its sinceLastClick from the grid's creation time.
-    previous_timeStamp = 0;
+    previous_timeStamp = calculateTimeStamp();
 
     // Initialize grid with random 1s and 0s
     for (let i = 0; i < gridSize; i++) {
