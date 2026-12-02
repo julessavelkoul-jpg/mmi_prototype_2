@@ -25,7 +25,7 @@
 
     // How long the pet shows the Happy emotion after being petted (double
     // clicked while seeking attention) before returning to Content.
-    const HAPPY_EMOTION_DURATION = 10000; // ms
+    const HAPPY_EMOTION_DURATION = 3000; // ms
 
     // How long the pet shows the Confused emotion after being double
     // clicked while not seeking attention, before returning to Content.
