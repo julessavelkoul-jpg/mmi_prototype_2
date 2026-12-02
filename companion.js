@@ -21,8 +21,23 @@
     // State: while true the pet looks straight out at the user, shows the Sad overlay
     // and waits for a double click. See requestPetAttention().
     let seekingAttention = false;
-    let emotionBeforeAttention = null;
     let onPetted = null;
+
+    // How long the pet shows the Happy emotion after being petted (double
+    // clicked while seeking attention) before returning to Content.
+    const HAPPY_EMOTION_DURATION = 3000; // ms
+
+    // How long the pet shows the Confused emotion after being double
+    // clicked while not seeking attention, before returning to Content.
+    const CONFUSED_EMOTION_DURATION = 3000; // ms
+
+    // Timeout handle for the scheduled return to Content after a temporary
+    // emotion (Happy after a petting, Confused after an unprompted double
+    // click), or null while none is pending. A new temporary emotion
+    // replaces a still pending return so its duration restarts, and
+    // requestPetAttention() cancels it so a stale return cannot overwrite
+    // the Sad attention-seeking emotion.
+    let emotionReturnTimeout = null;
 
     // Active glance target in page coordinates, or null when the pupils are
     // not glancing. Set by glanceAt() and by the random glancing in
@@ -439,10 +454,31 @@
         }
     };
 
+    // Show a temporary emotion on the pet and schedule the return to
+    // Content after duration ms. Used for the Happy expression after a
+    // petting and the Confused expression after an unprompted double
+    // click. A still pending return from an earlier temporary emotion is
+    // replaced, so the new duration restarts.
+    function showEmotionThenContent(emotion, duration) {
+        window.setPetEmotion(emotion);
+        if (emotionReturnTimeout !== null) {
+            clearTimeout(emotionReturnTimeout);
+        }
+        emotionReturnTimeout = setTimeout(() => {
+            emotionReturnTimeout = null;
+            window.setPetEmotion('Content');
+        }, duration);
+    }
+
     // Make the pet ask for attention
     window.requestPetAttention = function (callback) {
+        // Cancel a still pending return from a previous temporary emotion
+        // so it cannot overwrite the Sad attention-seeking emotion.
+        if (emotionReturnTimeout !== null) {
+            clearTimeout(emotionReturnTimeout);
+            emotionReturnTimeout = null;
+        }
         seekingAttention = true;
-        emotionBeforeAttention = currentEmotion;
         currentEmotion = 'Sad';
         onPetted = callback;
     };
@@ -479,20 +515,31 @@
 
     // The canvas sits behind the page (z-index -10) and never receives mouse
     // events itself, so listen on the document and check whether the double
-    // click landed on the canvas.
+    // click landed on the canvas. A double click on the pet ends its
+    // attention-seeking (making it Happy for a while, see
+    // requestPetAttention()); double clicking it at any other time confuses
+    // it for a few seconds. The canvas only exists on the grid screen, so
+    // while that screen is hidden its zero-area bounding box makes the
+    // bounds check fail and double clicks elsewhere do nothing.
     document.addEventListener('dblclick', (event) => {
-        if (!seekingAttention) {
-            return;
-        }
         const rect = document.getElementById('companionCanvas').getBoundingClientRect();
-        if (event.clientX < rect.left || event.clientX > rect.right ||
-            event.clientY < rect.top || event.clientY > rect.bottom) {
+        if (rect.width <= 0 || rect.height <= 0 ||
+                event.clientX < rect.left || event.clientX > rect.right ||
+                event.clientY < rect.top || event.clientY > rect.bottom) {
             return;
         }
-        seekingAttention = false;
-        currentEmotion = emotionBeforeAttention;
-        if (onPetted) {
-            onPetted();
+        if (seekingAttention) {
+            seekingAttention = false;
+            // Reward the petting with a happy expression before returning
+            // to Content.
+            showEmotionThenContent('Happy', HAPPY_EMOTION_DURATION);
+            if (onPetted) {
+                onPetted();
+            }
+        } else {
+            // Double clicked without being asked for attention: the pet is
+            // confused for a few seconds, then returns to Content.
+            showEmotionThenContent('Confused', CONFUSED_EMOTION_DURATION);
         }
     });
 

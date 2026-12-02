@@ -32,6 +32,30 @@ const ATTENTION_INTERVAL_MS = 60 * 1000;
 let playTimeMs = 0;
 let petWaitingForAttention = false;
 
+// Write a pet event to the same gameLog_ stream the grid clicks and
+// submissions use (see createGrid): type 'petSad' when the pet starts asking
+// for attention, type 'petPetted' when a double click on the pet ends it.
+// withSinceLastClick adds the gap to the previous logged click/submission and
+// moves that baseline forward, exactly like the clicks and submissions do;
+// without it the entry gets no sinceLastClick (blank in the CSV export, like
+// the lookAt/lookAway entries) and the baseline stays untouched. A double
+// click on the pet also clicks the grid cell underneath it (the canvas lets
+// clicks pass through), so the petPetted entry usually lands in the same
+// millisecond as that cell's click entry: the key is bumped forward until it
+// is free, so neither entry is lost.
+function logPetEvent(type, withSinceLastClick) {
+    let t = calculateTimeStamp();
+    const logEntry = { type: type };
+    if (withSinceLastClick) {
+        logEntry.sinceLastClick = t - previous_timeStamp;
+        previous_timeStamp = t;
+    }
+    while (localStorage.getItem('gameLog_' + t) !== null) {
+        t++;
+    }
+    localStorage.setItem('gameLog_' + t, JSON.stringify(logEntry));
+}
+
 var smoothed_gaze_x;
 var smoothed_gaze_y;
 let gazeOverlay;
@@ -57,9 +81,19 @@ document.addEventListener('DOMContentLoaded', () => {
         playTimeMs += 1000;
         if (playTimeMs >= ATTENTION_INTERVAL_MS) {
             petWaitingForAttention = true;
+            // The pet starts asking for attention (Sad overlay and straight
+            // stare, see requestPetAttention in companion.js). Logged without
+            // a sinceLastClick: it is not a click, so the click baseline in
+            // logPetEvent stays untouched.
+            logPetEvent('petSad');
             requestPetAttention(() => {
                 petWaitingForAttention = false;
                 playTimeMs = 0;
+                // The double click ended the attention-seeking: log the
+                // petting with the time since the last click, like the
+                // other click events (this also makes the petting the new
+                // baseline for the next click).
+                logPetEvent('petPetted', true);
             });
         }
     }, 1000); // Adjust the interval to control how often the timer updates (1000ms = 1 second)
